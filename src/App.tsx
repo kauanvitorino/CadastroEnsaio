@@ -1385,7 +1385,17 @@ function TelaForm({
               >
                 bibliaccb.com.br/relatorio-ccb
               </a>
-              ). Confira o endereço antes de enviar.
+              ), já embutida no site. Confira o endereço antes de enviar —
+              em caso de dúvida, vale o{" "}
+              <a
+                className="underline"
+                href="https://congregacaocristanobrasil.org.br/relatorio"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Relatório Digital oficial da CCB
+              </a>
+              .
             </p>
 
             {escolhida && !manual && (

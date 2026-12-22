@@ -5,10 +5,14 @@
 // cadastros do Space não migram pra cá: começa vazio e a pessoa cadastra
 // os ensaios dela neste aparelho.
 //
-// A busca de localidades roda no navegador, na mesma base pública da
-// versão original (bibliaccb.com.br). Se o navegador bloquear a consulta
-// (a base não liberar acesso de outro site), a tela mostra o aviso e o
-// cadastro na mão continua funcionando.
+// A busca de localidades usa a base pública do relatório CCB
+// (bibliaccb.com.br) embutida no site (igrejas.json, coletada em
+// 2026-12-22): consultar bibliaccb.com.br direto do navegador não
+// funciona porque o site não manda Access-Control-Allow-Origin, e o
+// navegador bloqueia a leitura (CORS). A base é baixada do próprio
+// site na primeira busca e fica em cache; a busca em si é local,
+// funciona até offline depois da primeira vez. Cidade fora da base
+// (ou base indisponível) cai no cadastro na mão, como antes.
 //
 // "Gerar ilustração nova" era do servidor e não existe aqui: o convite
 // usa as 4 ilustrações geradas que já vêm embutidas no site.
@@ -389,6 +393,39 @@ function acharRecorrente(estado: Estado, id: number): Recorrente {
   return recorrente;
 }
 
+// Base de igrejas embutida no site (src/igrejas.json, copiada pra
+// docs/ no build): cidades do Brasil da base pública do relatório CCB,
+// coletadas em 2026-12-22. Formato compacto:
+// { cidades: { "sp/itapolis": ["Itápolis", [[nome, endereço sem CEP,
+// latitude, longitude], ...]] } }
+type BaseIgrejas = {
+  fonte: string;
+  coletadoEm: string;
+  cidades: Record<
+    string,
+    [string, [string, string, number | null, number | null][]]
+  >;
+};
+
+let baseIgrejasPromise: Promise<BaseIgrejas> | null = null;
+
+function carregarBaseIgrejas(): Promise<BaseIgrejas> {
+  if (!baseIgrejasPromise) {
+    const url = new URL("igrejas.json", window.location.href).toString();
+    baseIgrejasPromise = fetch(url, {
+      signal: AbortSignal.timeout(30000),
+    }).then(async (res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return (await res.json()) as BaseIgrejas;
+    });
+    // Se falhar, libera pra tentar de novo na próxima busca.
+    baseIgrejasPromise.catch(() => {
+      baseIgrejasPromise = null;
+    });
+  }
+  return baseIgrejasPromise;
+}
+
 export const api = {
   async listar(_args: Record<string, never>): Promise<Dados> {
     const estado = lerEstado();
@@ -411,79 +448,46 @@ export const api = {
   }> {
     const uf = args.uf.trim().toLowerCase();
     const url = `https://bibliaccb.com.br/relatorio-ccb/br/${uf}/${slugify(args.cidade)}`;
+    let base: BaseIgrejas;
     try {
-      const res = await fetch(url, {
-        headers: { Accept: "text/html" },
-        signal: AbortSignal.timeout(20000),
-      });
-      if (res.status === 404) {
-        return {
-          ok: false,
-          erro: `Não achei ${args.cidade}/${args.uf.toUpperCase()} na base pública do relatório. Confira a grafia ou cadastre a localidade na mão.`,
-          fonteUrl: url,
-          localidades: [],
-        };
-      }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const html = await res.text();
-      const localidades: Localidade[] = [];
-      for (const match of html.matchAll(
-        /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g,
-      )) {
-        const raw = match[1];
-        if (!raw) continue;
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(raw);
-        } catch {
-          continue;
-        }
-        const list = (parsed as { itemListElement?: unknown }).itemListElement;
-        if (!Array.isArray(list)) continue;
-        for (const entry of list) {
-          const item = (entry as { item?: Record<string, unknown> }).item;
-          if (!item || item["@type"] !== "PlaceOfWorship") continue;
-          const addr = (item.address ?? {}) as Record<string, unknown>;
-          const geo = (item.geo ?? {}) as Record<string, unknown>;
-          const nomeCompleto = String(item.name ?? "");
-          const nome =
-            nomeCompleto.replace(/^Congregação Cristã\s*-\s*/i, "").trim() ||
-            nomeCompleto;
-          const rua = String(addr.streetAddress ?? "").trim();
-          const cidade = String(addr.addressLocality ?? args.cidade).trim();
-          const estado = String(
-            addr.addressRegion ?? args.uf.toUpperCase(),
-          ).trim();
-          const endereco = [rua, `${cidade} - ${estado}`]
-            .filter(Boolean)
-            .join(" • ");
-          localidades.push({
-            nome,
-            endereco,
-            cidade,
-            uf: estado,
-            latitude: typeof geo.latitude === "number" ? geo.latitude : null,
-            longitude: typeof geo.longitude === "number" ? geo.longitude : null,
-          });
-        }
-      }
-      if (localidades.length === 0) {
-        return {
-          ok: false,
-          erro: "A página da cidade abriu, mas sem congregações listadas. Cadastre a localidade na mão.",
-          fonteUrl: url,
-          localidades: [],
-        };
-      }
-      return { ok: true, erro: null, fonteUrl: url, localidades };
+      base = await carregarBaseIgrejas();
     } catch {
       return {
         ok: false,
-        erro: "Não consegui consultar a base do relatório agora. Tente de novo ou cadastre a localidade na mão.",
+        erro: "Não consegui carregar a base de igrejas do site agora. Tente de novo ou cadastre a localidade na mão.",
         fonteUrl: url,
         localidades: [],
       };
     }
+    const achada = base.cidades[`${uf}/${slugify(args.cidade)}`];
+    if (!achada) {
+      return {
+        ok: false,
+        erro: `Não achei ${args.cidade}/${args.uf.toUpperCase()} na base de igrejas do site. Confira a grafia ou cadastre a localidade na mão.`,
+        fonteUrl: url,
+        localidades: [],
+      };
+    }
+    const [cidade, igrejas] = achada;
+    const localidades: Localidade[] = igrejas.map(
+      ([nome, endereco, latitude, longitude]) => ({
+        nome,
+        endereco: semCep(endereco),
+        cidade,
+        uf: uf.toUpperCase(),
+        latitude,
+        longitude,
+      }),
+    );
+    if (localidades.length === 0) {
+      return {
+        ok: false,
+        erro: "Essa cidade está na base, mas sem congregações listadas. Cadastre a localidade na mão.",
+        fonteUrl: url,
+        localidades: [],
+      };
+    }
+    return { ok: true, erro: null, fonteUrl: url, localidades };
   },
 
   async criarEnsaio(args: EnsaioInput): Promise<{ ensaio: Ensaio }> {

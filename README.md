@@ -10,8 +10,16 @@ músicos no WhatsApp (imagem + texto).
 - Convite da **próxima ocorrência** gerado com um toque, com título,
   localidade, data/hora, versículo e rodapé **editáveis**
 - Localidade buscada na base pública do relatório
-  ([bibliaccb.com.br](https://bibliaccb.com.br/relatorio-ccb)), com cadastro
-  na mão de reserva; endereço sem CEP
+  ([bibliaccb.com.br](https://bibliaccb.com.br/relatorio-ccb)) **embutida
+  no site** (`src/igrejas.json`, coletada em 2026-12-22: 4.699 cidades,
+  20.404 igrejas do Brasil, endereço sem CEP e coordenadas). Consultar o
+  bibliaccb direto do navegador não funciona (o site não libera CORS), e
+  o Relatório Digital oficial da CCB
+  ([congregacaocristanobrasil.org.br/relatorio](https://congregacaocristanobrasil.org.br/relatorio))
+  também não tem API pública pra outro site — fica como conferência.
+  A base é baixada do próprio site na primeira busca; cidade fora dela
+  cai no cadastro na mão. Pra atualizar a base, rodar
+  `python3 coletar-igrejas.py` e rebuildar
 - 4 ilustrações geradas de orquestra completa de costas (cordas, madeiras e
   metais) embutidas como fundo do convite
 - **Minha localidade**, grupo de WhatsApp, postar no status e lembrete de
@@ -32,7 +40,7 @@ Space não migram pra cá.
 
 ```sh
 bun install
-bun run build   # gera docs/index.html, docs/app.js (ilustrações embutidas) e docs/app.css
+bun run build   # gera docs/index.html, docs/app.js (ilustrações embutidas), docs/app.css e docs/igrejas.json (base de igrejas)
 ```
 
 Commit e push na `main` publicam sozinhos (Pages: branch `main`, pasta

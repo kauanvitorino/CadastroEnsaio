@@ -14,7 +14,7 @@
   "name": "cadastro-ensaio",
   "private": true,
   "scripts": {
-    "build": "bun run build:css && bun build src/main.tsx --minify --target=browser --outdir=docs --entry-naming=[name].js && mv docs/main.js docs/app.js && cp index.html docs/index.html",
+    "build": "bun run build:css && bun build src/main.tsx --minify --target=browser --outdir=docs --entry-naming=[name].js && mv docs/main.js docs/app.js && cp index.html docs/index.html && cp src/igrejas.json docs/igrejas.json",
     "build:css": "tailwindcss -i src/theme.css -o docs/app.css --minify",
     "dev": "bun run build && bunx serve docs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
