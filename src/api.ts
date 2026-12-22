@@ -32,6 +32,9 @@ export type Ensaio = {
   foto: number;
   // Ilustração gerada escolhida; na versão Pages sempre null (valem as 4 fixas).
   ilustracaoId: number | null;
+  // Fundo escolhido do aparelho (dataURL JPEG reduzida, recorte 9:16);
+  // null/ausente = ilustração embutida. Fica só neste aparelho.
+  fundoProprio?: string | null;
   // Ensaio gerado a partir de um recorrente (ocorrência com convite); null = avulso.
   recorrenteId: number | null;
   statusEnvio: "pendente" | "aprovado" | "enviado";
@@ -510,6 +513,7 @@ export const api = {
       minhaLocalidade: args.minhaLocalidade,
       foto: 0,
       ilustracaoId: null,
+      fundoProprio: null,
       recorrenteId: null,
       statusEnvio: "pendente",
       observacao: args.observacao.trim(),
@@ -572,6 +576,7 @@ export const api = {
     const ensaio = acharEnsaio(estado, args.id);
     ensaio.foto = args.foto;
     ensaio.ilustracaoId = null;
+    ensaio.fundoProprio = null;
     gravarEstado(estado);
     return { ensaio };
   },
@@ -584,6 +589,19 @@ export const api = {
     const estado = lerEstado();
     const ensaio = acharEnsaio(estado, args.id);
     ensaio.ilustracaoId = null;
+    ensaio.fundoProprio = null;
+    gravarEstado(estado);
+    return { ensaio };
+  },
+
+  /** Fundo do aparelho (dataURL reduzida) ou null pra voltar às ilustrações. */
+  async definirFundoProprio(args: {
+    id: number;
+    dataUrl: string | null;
+  }): Promise<{ ensaio: Ensaio }> {
+    const estado = lerEstado();
+    const ensaio = acharEnsaio(estado, args.id);
+    ensaio.fundoProprio = args.dataUrl;
     gravarEstado(estado);
     return { ensaio };
   },
@@ -760,6 +778,7 @@ export const api = {
       minhaLocalidade: rec.minhaLocalidade,
       foto: 0,
       ilustracaoId: null,
+      fundoProprio: null,
       recorrenteId: rec.id,
       statusEnvio: "pendente",
       // Cadastro antigo sem descrição: convite já nasce com um versículo.

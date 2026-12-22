@@ -207,10 +207,68 @@ function proximaData(r: {
   return apartirDe;
 }
 
-/** Fundo do convite: ilustração gerada escolhida, senão uma das 4 fixas. */
+/** Fundo do convite: imagem do aparelho, senão ilustração gerada/fixa. */
 function fundoSrc(ensaio: Ensaio, ilustracoes: Ilustracao[]): string {
+  if (ensaio.fundoProprio) return ensaio.fundoProprio;
   const gerada = ilustracoes.find((i) => i.id === ensaio.ilustracaoId);
   return gerada?.url ?? ILUSTRACOES[ensaio.foto % ILUSTRACOES.length] ?? ilustracao1;
+}
+
+/**
+ * Prepara a imagem escolhida do aparelho como fundo: recorte central
+ * preenchendo 9:16 (formato do folder 1080×1920) e JPEG reduzido pra
+ * caber no localStorage deste aparelho sem estourar a cota.
+ */
+async function prepararFundoProprio(arquivo: File): Promise<string> {
+  if (!arquivo.type.startsWith("image/")) {
+    throw new Error("Escolha uma imagem (foto ou ilustração).");
+  }
+  let bitmap: ImageBitmap | null = null;
+  let img: HTMLImageElement | null = null;
+  let urlLocal = "";
+  try {
+    try {
+      bitmap = await createImageBitmap(arquivo, { imageOrientation: "from-image" });
+    } catch {
+      urlLocal = URL.createObjectURL(arquivo);
+      img = new Image();
+      img.src = urlLocal;
+      await img.decode();
+    }
+    const larguraFonte = bitmap?.width ?? img?.naturalWidth ?? 0;
+    const alturaFonte = bitmap?.height ?? img?.naturalHeight ?? 0;
+    if (!larguraFonte || !alturaFonte) throw new Error("imagem");
+    // Recorte central 9:16 da fonte.
+    const alvo = 9 / 16;
+    let sw = larguraFonte;
+    let sh = alturaFonte;
+    if (larguraFonte / alturaFonte > alvo) sw = Math.round(alturaFonte * alvo);
+    else sh = Math.round(larguraFonte / alvo);
+    const sx = Math.round((larguraFonte - sw) / 2);
+    const sy = Math.round((alturaFonte - sh) / 2);
+    const fonte: CanvasImageSource = bitmap ?? (img as HTMLImageElement);
+    // Reduz até caber: começa 900×1600 e desce qualidade/tamanho se preciso.
+    for (const [w, q] of [
+      [900, 0.82],
+      [810, 0.78],
+      [720, 0.74],
+      [630, 0.7],
+      [540, 0.66],
+    ] as const) {
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = Math.round((w * 16) / 9);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("canvas");
+      ctx.drawImage(fonte, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/jpeg", q);
+      if (dataUrl.length <= 450_000) return dataUrl;
+    }
+    throw new Error("grande");
+  } finally {
+    bitmap?.close();
+    if (urlLocal) URL.revokeObjectURL(urlLocal);
+  }
 }
 
 type Tela =
@@ -1869,9 +1927,10 @@ function Folder({ ensaio, ilustracoes }: { ensaio: Ensaio; ilustracoes: Ilustrac
     >
       <img
         src={fundoSrc(ensaio, ilustracoes)}
-        alt={ILUSTRACAO_ALT}
+        alt={ensaio.fundoProprio ? "Imagem escolhida do aparelho como fundo do convite" : ILUSTRACAO_ALT}
         className="absolute inset-0 h-full w-full object-cover"
       />
+      {ensaio.fundoProprio && <div className="absolute inset-0 bg-black/35" />}
       <div className="absolute inset-x-0 top-0 bg-gradient-to-b from-black/45 to-transparent px-6 pb-14 pt-7 text-center text-white">
         <p className="text-xs font-semibold uppercase tracking-[0.3em] text-amber-200">
           Congregação Cristã no Brasil
@@ -1983,6 +2042,11 @@ async function gerarArquivoFolder(
   const w = img.naturalWidth * escala;
   const h = img.naturalHeight * escala;
   ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+  // Fundo do aparelho pode ser claro: escurece pra o texto ficar legível.
+  if (ensaio.fundoProprio) {
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.fillRect(0, 0, W, H);
+  }
 
   const textos = textosConvite(ensaio);
   const endereco = semCep(ensaio.endereco);
@@ -2244,7 +2308,10 @@ function BotoesCompartilhar({
   // A imagem é gerada ANTES do toque e fica pronta na mão: gerar depois do
   // toque (baixar fundo + desenhar 1080×1920) demorava e o aparelho negava
   // o compartilhamento por não estar mais "no gesto" da pessoa.
-  const chave = JSON.stringify([ensaio, fundo]);
+  const chave = JSON.stringify([
+    { ...ensaio, fundoProprio: ensaio.fundoProprio ? ensaio.fundoProprio.length : null },
+    fundo.startsWith("data:") ? fundo.length : fundo,
+  ]);
   const prontosRef = useRef<{ chave: string; jpg: File | null; png: File | null }>({
     chave: "",
     jpg: null,
@@ -2706,7 +2773,27 @@ function TelaConvite({
       api.selecionarIlustracao({ id: ensaio.id, ilustracaoId }),
     onSuccess: invalidar,
   });
-  const fundoOcupado = trocar.isPending || selecionar.isPending;
+  const [preparandoFundo, setPreparandoFundo] = useState(false);
+  const definirFundo = useMutation({
+    mutationFn: (dataUrl: string | null) =>
+      api.definirFundoProprio({ id: ensaio.id, dataUrl }),
+    onSuccess: invalidar,
+    onError: () =>
+      setAviso("Não consegui guardar essa imagem neste aparelho (armazenamento cheio?). Tente outra, menor."),
+  });
+  const fundoOcupado = trocar.isPending || selecionar.isPending || definirFundo.isPending || preparandoFundo;
+  const escolherFundo = async (arquivo: File | undefined) => {
+    if (!arquivo) return;
+    setAviso("");
+    setPreparandoFundo(true);
+    try {
+      definirFundo.mutate(await prepararFundoProprio(arquivo));
+    } catch {
+      setAviso("Não consegui usar essa imagem. Tente uma foto JPG ou PNG do aparelho.");
+    } finally {
+      setPreparandoFundo(false);
+    }
+  };
 
   return (
     <>
@@ -2731,11 +2818,11 @@ function TelaConvite({
               key={f}
               type="button"
               aria-label={`Usar ilustração ${i + 1} da orquestra completa`}
-              aria-pressed={ensaio.ilustracaoId == null && ensaio.foto % ILUSTRACOES.length === i}
+              aria-pressed={!ensaio.fundoProprio && ensaio.ilustracaoId == null && ensaio.foto % ILUSTRACOES.length === i}
               disabled={fundoOcupado}
               onClick={() => trocar.mutate(i)}
               className={`h-14 w-20 overflow-hidden rounded-lg border-2 ${
-                ensaio.ilustracaoId == null && ensaio.foto % ILUSTRACOES.length === i
+                !ensaio.fundoProprio && ensaio.ilustracaoId == null && ensaio.foto % ILUSTRACOES.length === i
                   ? "border-[var(--accent)]"
                   : "border-transparent opacity-70"
               }`}
@@ -2763,7 +2850,37 @@ function TelaConvite({
         </div>
         <p className="text-center text-xs text-[var(--dim)]">
           Toque numa ilustração pra trocar o fundo — orquestra completa, com cordas,
-          madeiras e metais.
+          madeiras e metais. Ou use uma imagem sua:
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {ensaio.fundoProprio && (
+            <span className="h-14 w-20 overflow-hidden rounded-lg border-2 border-[var(--accent)]" title="Fundo do aparelho em uso">
+              <img src={ensaio.fundoProprio} alt="Fundo escolhido do aparelho" className="h-full w-full object-cover" />
+            </span>
+          )}
+          <label className={`${btnSecundario} cursor-pointer ${fundoOcupado ? "pointer-events-none opacity-60" : ""}`}>
+            {preparandoFundo ? "Preparando imagem…" : "📷 Usar imagem do aparelho"}
+            <input
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              disabled={fundoOcupado}
+              aria-label="Escolher imagem do aparelho como fundo do convite"
+              onChange={(e) => {
+                void escolherFundo(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+          </label>
+          {ensaio.fundoProprio && (
+            <button type="button" className={btnSecundario} disabled={fundoOcupado} onClick={() => definirFundo.mutate(null)}>
+              Tirar fundo meu
+            </button>
+          )}
+        </div>
+        <p className="text-center text-xs text-[var(--dim)]">
+          A imagem é recortada pra preencher o convite, escurecida pro texto
+          aparecer e fica guardada só neste aparelho.
         </p>
         {aviso && (
           <p role="status" className="rounded-xl bg-[var(--space-surface-alt)] px-4 py-3 text-center text-sm">

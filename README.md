@@ -21,7 +21,8 @@ músicos no WhatsApp (imagem + texto).
   cai no cadastro na mão. Pra atualizar a base, rodar
   `python3 coletar-igrejas.py` e rebuildar
 - 4 ilustrações geradas de orquestra completa de costas (cordas, madeiras e
-  metais) embutidas como fundo do convite
+  metais) embutidas como fundo do convite, ou **imagem do aparelho**
+  (recorte 9:16, escurecida pro texto, guardada reduzida só no aparelho)
 - **Minha localidade**, grupo de WhatsApp, postar no status e lembrete de
   1 dia antes (arquivo de calendário .ics com alarme)
 
