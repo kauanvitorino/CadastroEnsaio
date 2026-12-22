@@ -2178,7 +2178,7 @@ function ehComputador(): boolean {
  * pelo link do WhatsApp já como mensagem escrita, então a área de
  * transferência fica só pra imagem colar na conversa depois (Ctrl+V).
  */
-async function copiarImagem(png: File): Promise<boolean> {
+async function copiarImagem(png: File, texto?: string): Promise<boolean> {
   if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
     return false;
   }
@@ -2187,9 +2187,21 @@ async function copiarImagem(png: File): Promise<boolean> {
       // ClipboardItem com Promise<Blob>: preserva a ativação do clique no
       // Chrome mesmo se algo assíncrono entrar no caminho. O PNG já vem
       // pré-gerado, então a promessa resolve na hora.
-      await navigator.clipboard.write([
-        new ClipboardItem({ "image/png": Promise.resolve(png) }),
-      ]);
+      // Imagem + legenda no MESMO item: no WhatsApp, Ctrl+V cola a imagem
+      // e, no campo da legenda, Ctrl+V de novo cola o texto — uma
+      // mensagem só, PNG em cima e texto embaixo.
+      const item: Record<string, Promise<Blob>> = {
+        "image/png": Promise.resolve(png),
+      };
+      if (texto) item["text/plain"] = Promise.resolve(new Blob([texto], { type: "text/plain" }));
+      try {
+        await navigator.clipboard.write([new ClipboardItem(item)]);
+      } catch {
+        // Navegador que não aceita os dois juntos: só a imagem.
+        await navigator.clipboard.write([
+          new ClipboardItem({ "image/png": Promise.resolve(png) }),
+        ]);
+      }
       return true;
     } catch {
       return false;
@@ -2308,25 +2320,27 @@ function BotoesCompartilhar({
       return;
     }
     setCopiandoImagem(true);
-    void copiarImagem(png).then((copiou) => {
+    void copiarImagem(png, textoConvite(ensaio)).then((copiou) => {
       setCopiandoImagem(false);
       setImagemCopiada(copiou);
       if (copiou) {
-        setAviso("Imagem copiada ✓ Agora toque no passo 2, escolha o grupo, aperte Enter pra enviar o texto e depois Ctrl+V na conversa pra colar a imagem.");
+        setAviso("Imagem + legenda copiadas ✓ Passo 2: abra o WhatsApp, escolha o grupo, Ctrl+V cola a imagem e, no campo da legenda, Ctrl+V de novo cola o texto. Aí é só enviar — uma mensagem só.");
       } else {
         baixarArquivo(png);
         setImagemCopiada(true); // libera passo 2: PNG baixado pra anexar
-        setAviso("Este navegador não deixou copiar a imagem, então baixei o PNG. Toque no passo 2, envie o texto e anexe o PNG baixado na conversa (clipe → Fotos e vídeos), ou arraste a prévia daqui pra lá.");
+        setAviso("Este navegador não deixou copiar, então baixei o PNG. Passo 2: abra o WhatsApp, anexe o PNG baixado (clipe → Fotos e vídeos) e cole o texto na legenda — botão Copiar texto da legenda aqui embaixo.");
       }
     });
   };
 
   /** Computador, passo 2: só abre o WhatsApp com o texto, nada mais. */
-  const abrirWhatsComputador = (texto: string) => {
-    const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(texto)}`;
+  const abrirWhatsComputador = () => {
+    // Sem texto na URL de propósito: texto pelo link vira mensagem
+    // separada. O alvo é uma mensagem só — imagem com legenda.
+    const url = "https://web.whatsapp.com/";
     const janela = window.open(url, "_blank");
     if (!janela) setLinkWhats(url);
-    setAviso("WhatsApp aberto com a mensagem escrita: escolha o grupo e aperte Enter. Depois, na conversa, Ctrl+V cola a imagem copiada — envie ela também.");
+    setAviso("No grupo: Ctrl+V cola a imagem, no campo da legenda Ctrl+V de novo cola o texto, e envia. Se a legenda não vier, volte e toque em Copiar texto da legenda.");
   };
 
   const compartilhar = () => {
@@ -2418,18 +2432,18 @@ function BotoesCompartilhar({
             disabled={preparando || copiandoImagem}
             onClick={() => { setAviso(""); setLinkWhats(""); copiarImagemConvite(); }}
           >
-            {preparando ? "Preparando imagem…" : copiandoImagem ? "Copiando imagem…" : imagemCopiada ? "1 · Imagem copiada ✓ (copiar de novo)" : "1 · Copiar imagem do convite"}
+            {preparando ? "Preparando imagem…" : copiandoImagem ? "Copiando imagem…" : imagemCopiada ? "1 · Imagem copiada ✓ (copiar de novo)" : "1 · Copiar imagem + legenda"}
           </button>
           <button
             type="button"
             className={btnPrimario}
             disabled={!imagemCopiada}
-            onClick={() => { setLinkWhats(""); abrirWhatsComputador(textoConvite(ensaio)); }}
+            onClick={() => { setLinkWhats(""); abrirWhatsComputador(); }}
           >
             2 · Abrir WhatsApp com texto
           </button>
           {!imagemCopiada && (
-            <p className="text-center text-xs text-[var(--muted)]">Primeiro copie a imagem (passo 1) — aí o passo 2 libera. No WhatsApp: Enter envia o texto, Ctrl+V cola a imagem.</p>
+            <p className="text-center text-xs text-[var(--muted)]">Primeiro copie imagem + legenda (passo 1) — aí o passo 2 libera. No grupo: Ctrl+V cola a imagem, Ctrl+V na legenda cola o texto.</p>
           )}
         </>
       ) : (
@@ -2455,7 +2469,7 @@ function BotoesCompartilhar({
           ⬇ Baixar PNG
         </button>
         <button type="button" className={btnSecundario} onClick={copiar}>
-          {copiado ? "Texto copiado ✓" : "📋 Copiar texto"}
+          {copiado ? "Legenda copiada ✓" : "📋 Copiar texto da legenda"}
         </button>
       </div>
       {previaUrl && (
@@ -2494,9 +2508,10 @@ function BotoesCompartilhar({
           <strong>WhatsApp → grupo dos músicos</strong> (se abrir só a imagem,{" "}
           <strong>cole o texto na legenda</strong>, ele vai copiado junto); no
           computador são <strong>dois passos</strong>:{" "}
-          <strong>1 · Copiar imagem</strong>, depois{" "}
-          <strong>2 · Abrir WhatsApp</strong> — escolha o grupo,{" "}
-          <strong>aperte Enter</strong> e <strong>cole a imagem com Ctrl+V</strong>.{" "}
+          <strong>1 · Copiar imagem + legenda</strong>, depois{" "}
+          <strong>2 · Abrir WhatsApp</strong> — no grupo,{" "}
+          <strong>Ctrl+V cola a imagem</strong> e, na legenda,{" "}
+          <strong>Ctrl+V de novo cola o texto</strong>: uma mensagem só.{" "}
           <strong>Pro status:</strong> no celular, WhatsApp →{" "}
           <strong>Meu status</strong>; no computador,{" "}
           <strong>Status → câmera → cole a imagem (Ctrl+V)</strong>.
