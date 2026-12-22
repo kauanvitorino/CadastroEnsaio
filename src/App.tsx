@@ -2184,7 +2184,12 @@ async function copiarImagem(png: File): Promise<boolean> {
   }
   const tentar = async (): Promise<boolean> => {
     try {
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      // ClipboardItem com Promise<Blob>: preserva a ativação do clique no
+      // Chrome mesmo se algo assíncrono entrar no caminho. O PNG já vem
+      // pré-gerado, então a promessa resolve na hora.
+      await navigator.clipboard.write([
+        new ClipboardItem({ "image/png": Promise.resolve(png) }),
+      ]);
       return true;
     } catch {
       return false;
@@ -2221,6 +2226,8 @@ function BotoesCompartilhar({
   const [copiado, setCopiado] = useState(false);
   const [compartilhando, setCompartilhando] = useState(false);
   const [linkWhats, setLinkWhats] = useState("");
+  const [imagemCopiada, setImagemCopiada] = useState(false);
+  const [copiandoImagem, setCopiandoImagem] = useState(false);
   const fundo = fundoSrc(ensaio, ilustracoes);
   // A imagem é gerada ANTES do toque e fica pronta na mão: gerar depois do
   // toque (baixar fundo + desenhar 1080×1920) demorava e o aparelho negava
@@ -2239,6 +2246,7 @@ function BotoesCompartilhar({
   useEffect(() => {
     let cancelado = false;
     setPreparando(true);
+    setImagemCopiada(false);
     setPreviaUrl("");
     prontosRef.current = { chave, jpg: null, png: null };
     (async () => {
@@ -2288,34 +2296,37 @@ function BotoesCompartilhar({
    * copia a imagem pra colar na conversa depois de enviar a mensagem.
    * Nunca baixa a imagem sozinho — baixar é só no botão Baixar PNG.
    */
-  const enviarWhatsComputador = (texto: string) => {
+  /**
+   * Computador, passo 1: copiar SÓ a imagem, sem navegar. Abrir aba antes
+   * tirava o foco desta página e o Chrome negava a cópia (texto ia, PNG
+   * não). Aqui a página fica em foco o tempo todo.
+   */
+  const copiarImagemConvite = () => {
     const png = prontosRef.current.chave === chave ? prontosRef.current.png : null;
-    const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(texto)}`;
-    // Abre a aba em branco já no clique (senão o navegador bloqueia), mas
-    // só navega pro WhatsApp DEPOIS de copiar a imagem: navegar antes tira
-    // o foco desta página e o navegador nega a cópia — era por isso que o
-    // texto ia e o PNG não.
-    const janela = window.open("about:blank", "_blank");
-    void (async () => {
-      const copiou = png ? await copiarImagem(png) : false;
-      if (!copiou && png) {
-        // Reserva final: baixa o PNG pra selecionar/anexar na conversa.
-        baixarArquivo(png);
-      }
-      if (janela && !janela.closed) {
-        janela.location.href = url;
-        setLinkWhats("");
+    if (!png) {
+      setAviso(preparando ? "Preparando a imagem… toque de novo em instantes." : "Não consegui gerar a imagem. Toque em Baixar PNG.");
+      return;
+    }
+    setCopiandoImagem(true);
+    void copiarImagem(png).then((copiou) => {
+      setCopiandoImagem(false);
+      setImagemCopiada(copiou);
+      if (copiou) {
+        setAviso("Imagem copiada ✓ Agora toque no passo 2, escolha o grupo, aperte Enter pra enviar o texto e depois Ctrl+V na conversa pra colar a imagem.");
       } else {
-        setLinkWhats(url);
+        baixarArquivo(png);
+        setImagemCopiada(true); // libera passo 2: PNG baixado pra anexar
+        setAviso("Este navegador não deixou copiar a imagem, então baixei o PNG. Toque no passo 2, envie o texto e anexe o PNG baixado na conversa (clipe → Fotos e vídeos), ou arraste a prévia daqui pra lá.");
       }
-      setAviso(
-        copiou
-          ? "WhatsApp aberto com a mensagem já escrita: escolha o grupo dos músicos e aperte Enter pra enviar. A imagem ficou copiada — na conversa, cole com Ctrl+V e envie. Pro status: Status → câmera → cole a imagem."
-          : png
-            ? "WhatsApp aberto com a mensagem já escrita: escolha o grupo dos músicos e aperte Enter pra enviar. Este navegador não deixou copiar a imagem, então baixei o PNG — anexe ele na conversa (clipe → Fotos e vídeos), ou arraste a imagem daqui pra lá."
-            : "WhatsApp aberto com a mensagem já escrita: escolha o grupo dos músicos e aperte Enter pra enviar. A imagem ainda estava preparando — toque em Baixar PNG aqui e anexe na conversa.",
-      );
-    })();
+    });
+  };
+
+  /** Computador, passo 2: só abre o WhatsApp com o texto, nada mais. */
+  const abrirWhatsComputador = (texto: string) => {
+    const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(texto)}`;
+    const janela = window.open(url, "_blank");
+    if (!janela) setLinkWhats(url);
+    setAviso("WhatsApp aberto com a mensagem escrita: escolha o grupo e aperte Enter. Depois, na conversa, Ctrl+V cola a imagem copiada — envie ela também.");
   };
 
   const compartilhar = () => {
@@ -2326,7 +2337,7 @@ function BotoesCompartilhar({
     // copiada pra colar depois), mesmo se a imagem ainda estiver
     // preparando. A folha de compartilhamento é o caminho do celular.
     if (ehComputador()) {
-      enviarWhatsComputador(texto);
+      copiarImagemConvite();
       return;
     }
     if (!arquivo) {
@@ -2365,7 +2376,7 @@ function BotoesCompartilhar({
           );
         } catch (e2) {
           if (ehCancelamento(e2)) return;
-          if (ehComputador()) enviarWhatsComputador(texto);
+          if (ehComputador()) copiarImagemConvite();
           else baixarECopiar(arquivo, texto);
         }
       })
@@ -2399,22 +2410,38 @@ function BotoesCompartilhar({
 
   return (
     <div className="grid gap-2">
-      <button
-        type="button"
-        className={btnPrimario}
-        disabled={compartilhando}
-        onClick={() => {
-          setAviso("");
-          setLinkWhats("");
-          compartilhar();
-        }}
-      >
-        {preparando
-          ? "Preparando imagem…"
-          : compartilhando
-            ? "Abrindo compartilhamento…"
-            : "💬 Enviar pro WhatsApp (imagem + texto)"}
-      </button>
+      {ehComputador() ? (
+        <>
+          <button
+            type="button"
+            className={btnPrimario}
+            disabled={preparando || copiandoImagem}
+            onClick={() => { setAviso(""); setLinkWhats(""); copiarImagemConvite(); }}
+          >
+            {preparando ? "Preparando imagem…" : copiandoImagem ? "Copiando imagem…" : imagemCopiada ? "1 · Imagem copiada ✓ (copiar de novo)" : "1 · Copiar imagem do convite"}
+          </button>
+          <button
+            type="button"
+            className={btnPrimario}
+            disabled={!imagemCopiada}
+            onClick={() => { setLinkWhats(""); abrirWhatsComputador(textoConvite(ensaio)); }}
+          >
+            2 · Abrir WhatsApp com texto
+          </button>
+          {!imagemCopiada && (
+            <p className="text-center text-xs text-[var(--muted)]">Primeiro copie a imagem (passo 1) — aí o passo 2 libera. No WhatsApp: Enter envia o texto, Ctrl+V cola a imagem.</p>
+          )}
+        </>
+      ) : (
+        <button
+          type="button"
+          className={btnPrimario}
+          disabled={compartilhando}
+          onClick={() => { setAviso(""); setLinkWhats(""); compartilhar(); }}
+        >
+          {preparando ? "Preparando imagem…" : compartilhando ? "Abrindo compartilhamento…" : "💬 Enviar pro WhatsApp (imagem + texto)"}
+        </button>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
@@ -2466,9 +2493,10 @@ function BotoesCompartilhar({
           <strong>Pro grupo:</strong> Enviar pro WhatsApp → no celular, escolha{" "}
           <strong>WhatsApp → grupo dos músicos</strong> (se abrir só a imagem,{" "}
           <strong>cole o texto na legenda</strong>, ele vai copiado junto); no
-          computador abre o <strong>WhatsApp com a mensagem já escrita</strong>{" "}
-          — escolha o grupo, <strong>aperte Enter</strong> e depois{" "}
-          <strong>cole a imagem com Ctrl+V</strong> na conversa.{" "}
+          computador são <strong>dois passos</strong>:{" "}
+          <strong>1 · Copiar imagem</strong>, depois{" "}
+          <strong>2 · Abrir WhatsApp</strong> — escolha o grupo,{" "}
+          <strong>aperte Enter</strong> e <strong>cole a imagem com Ctrl+V</strong>.{" "}
           <strong>Pro status:</strong> no celular, WhatsApp →{" "}
           <strong>Meu status</strong>; no computador,{" "}
           <strong>Status → câmera → cole a imagem (Ctrl+V)</strong>.
