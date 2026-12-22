@@ -2152,9 +2152,14 @@ function ehCancelamento(e: unknown): boolean {
   return e instanceof DOMException && e.name === "AbortError";
 }
 
-function podeCompartilharArquivo(arquivo: File): boolean {
+function podeCompartilharArquivo(arquivo: File, texto?: string): boolean {
   try {
-    return Boolean("share" in navigator && navigator.canShare?.({ files: [arquivo] }));
+    return Boolean(
+      "share" in navigator &&
+        navigator.canShare?.(
+          texto ? { files: [arquivo], text: texto } : { files: [arquivo] },
+        ),
+    );
   } catch {
     return false;
   }
@@ -2227,17 +2232,23 @@ function BotoesCompartilhar({
     png: null,
   });
   const [preparando, setPreparando] = useState(true);
+  // Prévia selecionável do PNG pronto: dá pra arrastar pra conversa do
+  // WhatsApp Web, clicar com botão direito → copiar imagem, ou no celular
+  // segurar pra salvar — reserva quando compartilhar/copiar não vai.
+  const [previaUrl, setPreviaUrl] = useState("");
   useEffect(() => {
     let cancelado = false;
     setPreparando(true);
+    setPreviaUrl("");
     prontosRef.current = { chave, jpg: null, png: null };
     (async () => {
       try {
         // PNG primeiro: é o que cola no WhatsApp Web (área de transferência
-        // só aceita PNG) e o que baixa; o JPG, menor, vai na folha do celular.
+        // só aceita PNG), o que baixa e o que vai na folha do celular.
         const png = await gerarArquivoFolder(ensaio, fundo, "png");
         if (cancelado) return;
         prontosRef.current.png = png;
+        setPreviaUrl(URL.createObjectURL(png));
         setPreparando(false);
         const jpg = await gerarArquivoFolder(ensaio, fundo, "jpeg");
         if (!cancelado) prontosRef.current.jpg = jpg;
@@ -2251,6 +2262,12 @@ function BotoesCompartilhar({
     // ensaio/fundo resumidos na chave: regenera só quando o convite muda.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chave]);
+
+  useEffect(() => {
+    return () => {
+      if (previaUrl) URL.revokeObjectURL(previaUrl);
+    };
+  }, [previaUrl]);
 
   /** Celular sem folha de compartilhamento: baixa a imagem e copia o texto. */
   const baixarECopiar = (arquivo: File, texto: string) => {
@@ -2274,30 +2291,37 @@ function BotoesCompartilhar({
   const enviarWhatsComputador = (texto: string) => {
     const png = prontosRef.current.chave === chave ? prontosRef.current.png : null;
     const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(texto)}`;
-    // Copia já no clique, com a página em foco, e abre o WhatsApp em
-    // seguida no mesmo gesto (senão o navegador bloqueia a nova aba).
-    const copia = png ? copiarImagem(png) : Promise.resolve(false);
-    const janela = window.open(url, "_blank");
-    setLinkWhats(janela ? "" : url);
-    void copia.then((copiou) => {
-      if (copiou) {
-        setAviso(
-          "WhatsApp aberto com a mensagem já escrita: escolha o grupo dos músicos e aperte Enter pra enviar. A imagem ficou copiada — na conversa, cole com Ctrl+V e envie. Pro status: Status → câmera → cole a imagem.",
-        );
-        return;
+    // Abre a aba em branco já no clique (senão o navegador bloqueia), mas
+    // só navega pro WhatsApp DEPOIS de copiar a imagem: navegar antes tira
+    // o foco desta página e o navegador nega a cópia — era por isso que o
+    // texto ia e o PNG não.
+    const janela = window.open("about:blank", "_blank");
+    void (async () => {
+      const copiou = png ? await copiarImagem(png) : false;
+      if (!copiou && png) {
+        // Reserva final: baixa o PNG pra selecionar/anexar na conversa.
+        baixarArquivo(png);
+      }
+      if (janela && !janela.closed) {
+        janela.location.href = url;
+        setLinkWhats("");
+      } else {
+        setLinkWhats(url);
       }
       setAviso(
-        png
-          ? "WhatsApp aberto com a mensagem já escrita: escolha o grupo dos músicos e aperte Enter pra enviar. Este navegador não deixou copiar a imagem, então toque em Baixar PNG aqui e anexe na conversa."
-          : "WhatsApp aberto com a mensagem já escrita: escolha o grupo dos músicos e aperte Enter pra enviar. A imagem ainda estava preparando — toque em Baixar PNG aqui e anexe na conversa.",
+        copiou
+          ? "WhatsApp aberto com a mensagem já escrita: escolha o grupo dos músicos e aperte Enter pra enviar. A imagem ficou copiada — na conversa, cole com Ctrl+V e envie. Pro status: Status → câmera → cole a imagem."
+          : png
+            ? "WhatsApp aberto com a mensagem já escrita: escolha o grupo dos músicos e aperte Enter pra enviar. Este navegador não deixou copiar a imagem, então baixei o PNG — anexe ele na conversa (clipe → Fotos e vídeos), ou arraste a imagem daqui pra lá."
+            : "WhatsApp aberto com a mensagem já escrita: escolha o grupo dos músicos e aperte Enter pra enviar. A imagem ainda estava preparando — toque em Baixar PNG aqui e anexe na conversa.",
       );
-    });
+    })();
   };
 
   const compartilhar = () => {
     const texto = textoConvite(ensaio);
     const prontos = prontosRef.current.chave === chave ? prontosRef.current : null;
-    const arquivo = prontos?.jpg ?? prontos?.png ?? null;
+    const arquivo = prontos?.png ?? prontos?.jpg ?? null;
     // No computador abre o WhatsApp com a mensagem já escrita (imagem
     // copiada pra colar depois), mesmo se a imagem ainda estiver
     // preparando. A folha de compartilhamento é o caminho do celular.
@@ -2313,7 +2337,7 @@ function BotoesCompartilhar({
       );
       return;
     }
-    if (!podeCompartilharArquivo(arquivo)) {
+    if (!podeCompartilharArquivo(arquivo, texto) && !podeCompartilharArquivo(arquivo)) {
       baixarECopiar(arquivo, texto);
       return;
     }
@@ -2407,6 +2431,21 @@ function BotoesCompartilhar({
           {copiado ? "Texto copiado ✓" : "📋 Copiar texto"}
         </button>
       </div>
+      {previaUrl && (
+        <figure className="grid justify-items-center gap-1">
+          <img
+            src={previaUrl}
+            alt="Imagem do convite pronta (PNG 1080×1920)"
+            draggable
+            className="max-h-64 w-auto rounded-xl border border-[var(--border)]"
+          />
+          <figcaption className="text-center text-xs text-[var(--muted)]">
+            Imagem pronta: se o envio não levar, arraste ela pra conversa do
+            WhatsApp, ou botão direito → Copiar imagem (no celular, segure pra
+            salvar).
+          </figcaption>
+        </figure>
+      )}
       {aviso && (
         <p role="status" className="rounded-xl bg-[var(--space-surface-alt)] px-4 py-3 text-sm">
           {aviso}
