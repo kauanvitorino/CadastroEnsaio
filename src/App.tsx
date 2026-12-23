@@ -12,6 +12,8 @@ import ilustracao1 from "./assets/ilustracao-1";
 import ilustracao2 from "./assets/ilustracao-2";
 import ilustracao3 from "./assets/ilustracao-3";
 import ilustracao4 from "./assets/ilustracao-4";
+import ilustracao5 from "./assets/ilustracao-5";
+import ilustracao6 from "./assets/ilustracao-6";
 
 // Limites dos campos (mesmos da versão original).
 const FIELDS = {
@@ -38,7 +40,9 @@ const FIELDS = {
   },
 };
 
-const ILUSTRACOES = [ilustracao1, ilustracao2, ilustracao3, ilustracao4];
+const ILUSTRACOES = [ilustracao1, ilustracao2, ilustracao3, ilustracao4, ilustracao5, ilustracao6];
+// Fundos aquarela (5 e 6): instrumentos embaixo, texto na metade superior.
+const textoSuperior = (e: Ensaio) => !e.fundoProprio && e.ilustracaoId == null && e.foto % ILUSTRACOES.length >= 4;
 const ILUSTRACAO_ALT =
   "Ilustração de orquestra completa vista de costas, com cordas, madeiras (flautas e clarinetes), metais (trompetes, trompas e trombones) e regente";
 
@@ -1941,7 +1945,7 @@ function Folder({ ensaio, ilustracoes }: { ensaio: Ensaio; ilustracoes: Ilustrac
           </p>
         )}
       </div>
-      <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/60 to-transparent px-6 pb-7 pt-24 text-center text-white">
+      <figcaption className={textoSuperior(ensaio) ? "absolute inset-x-0 top-[18%] bg-gradient-to-b from-black/55 via-black/35 to-transparent px-6 pb-16 pt-6 text-center text-white" : "absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/60 to-transparent px-6 pb-7 pt-24 text-center text-white"}>
         {textos.localidade && (
           <p className="font-folder text-3xl font-bold leading-tight">
             {textos.localidade}
@@ -2056,12 +2060,18 @@ async function gerarArquivoFolder(
   topo.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = topo;
   ctx.fillRect(0, 0, W, 560);
-  const base = ctx.createLinearGradient(0, H - 1180, 0, H);
-  base.addColorStop(0, "rgba(0,0,0,0)");
-  base.addColorStop(0.4, "rgba(0,0,0,0.62)");
-  base.addColorStop(1, "rgba(0,0,0,0.88)");
-  ctx.fillStyle = base;
-  ctx.fillRect(0, H - 1180, W, 1180);
+  if (textoSuperior(ensaio)) {
+    const v = ctx.createLinearGradient(0, 0, 0, 1050);
+    v.addColorStop(0, "rgba(0,0,0,0.55)"); v.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = v; ctx.fillRect(0, 0, W, 1050);
+  } else {
+    const base = ctx.createLinearGradient(0, H - 1180, 0, H);
+    base.addColorStop(0, "rgba(0,0,0,0)");
+    base.addColorStop(0.4, "rgba(0,0,0,0.62)");
+    base.addColorStop(1, "rgba(0,0,0,0.88)");
+    ctx.fillStyle = base;
+    ctx.fillRect(0, H - 1180, W, 1180);
+  }
 
   ctx.textAlign = "center";
   ctx.fillStyle = "#fde68a";
@@ -2139,7 +2149,7 @@ async function gerarArquivoFolder(
     (total, b) => total + b.antes + b.linhas.length * b.alturaLinha,
     0,
   );
-  let y = H - 150 - alturaBlocos;
+  let y = textoSuperior(ensaio) ? 360 : H - 150 - alturaBlocos;
   let divisorY: number | null = null;
   blocos.forEach((b, indice) => {
     y += b.antes;
@@ -2159,7 +2169,7 @@ async function gerarArquivoFolder(
   if (textos.rodape) {
     ctx.font = "40px system-ui, sans-serif";
     ctx.fillStyle = "rgba(255,255,255,0.88)";
-    ctx.fillText(textos.rodape, W / 2, H - 70);
+    ctx.fillText(textos.rodape, W / 2, textoSuperior(ensaio) ? y + 80 : H - 70);
   }
 
   liberar();
